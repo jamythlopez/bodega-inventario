@@ -1,9 +1,11 @@
+function roundQty(n){return Number(n.toFixed(6))}
+function validQty(n,sale){return Number.isFinite(n)&&n>=0&&(!sale||n>0)&&n<=999999999&&roundQty(n)===n}
 function check(value,msg){if(!value)throw new Error(msg)}
 function number(value,min){check(Number.isSafeInteger(value)&&value>=min&&value<=99999999999,'Revisa las cantidades y los valores en pesos.');return value}
 function balance(s,excludeSale){
   const lots=new Map(s.products.map(p=>['pending-'+p.id,{id:'pending-'+p.id,product:p.id,left:0,qty:0,cost:p.baseCost??0,recommended:p.price}]));
   for(const m of s.moves.filter(m=>m.type==='entry'))for(const l of m.lines)lots.set(l.id,{...l,left:l.qty,ref:m.ref,date:m.date});
-  for(const m of s.moves.filter(m=>m.type==='sale'&&m.id!==excludeSale))for(const l of m.lines)lots.get(l.lot).left-=l.qty;
+  for(const m of s.moves.filter(m=>m.type==='sale'&&m.id!==excludeSale))for(const l of m.lines)lots.get(l.lot).left=roundQty(lots.get(l.lot).left-l.qty);
   return lots;
 }
 function apply(s,a){
@@ -19,10 +21,10 @@ function apply(s,a){
     if(a.lot==='pending-'+p.id){p.baseCost=cost;p.version=ids();return}
     const entry=s.moves.find(m=>m.type==='entry'&&m.lines.some(l=>l.id===a.lot));
     const line=entry.lines.find(l=>l.id===a.lot);
-    check(Number.isSafeInteger(line.qty*cost),'Importe demasiado alto.');
+    check((line.qty*cost<=Number.MAX_SAFE_INTEGER),'Importe demasiado alto.');
     for(const sale of s.moves.filter(m=>m.type==='sale')){
       for(const sold of sale.lines.filter(l=>l.lot===line.id)){
-        check(Number.isSafeInteger(sold.qty*cost),'Importe demasiado alto.');
+        check((sold.qty*cost<=Number.MAX_SAFE_INTEGER),'Importe demasiado alto.');
         sold.cost=cost;sale.version=ids();
       }
     }
@@ -84,19 +86,20 @@ function apply(s,a){
         if(!p){p={id:ids(),name,price:number(row.recommended,0),photo:''};newProducts.push(p)}
       }
       check(p,'Selecciona un producto disponible.');
-      const qty=number(row.qty,1),price=number(row.price,0);
+      check(validQty(row.qty,a.type==='sale'),'Cantidad inválida. Usa hasta seis decimales; en ventas debe ser mayor que cero.');
+      const qty=row.qty,price=number(row.price,0);
       let cost=price,recommended=row.recommended;
       if(a.type==='sale'){
         const lot=lots.get(row.lot);
         check(lot&&lot.product===p.id,'La cantidad supera el saldo del lote elegido.');
-        lot.left-=qty;cost=row.lot==='pending-'+p.id?number(row.cost??0,0):lot.cost;
+        lot.left=roundQty(lot.left-qty);cost=row.lot==='pending-'+p.id?number(row.cost??0,0):lot.cost;
         recommended=number(recommended??lot.recommended??p.price,0);
         if(row.updateRecommendation){
           check(!updates.has(lot.id)||updates.get(lot.id)===recommended,'Usa el mismo precio recomendado para las líneas que actualizan el mismo lote.');
           updates.set(lot.id,recommended);
         }
       }
-      check(Number.isSafeInteger(qty*Math.max(price,cost)),'El importe supera el límite permitido.');
+      check((qty*Math.max(price,cost)<=Number.MAX_SAFE_INTEGER),'El importe supera el límite permitido.');
       return {id:old?.id??ids(),...(a.type==='entry'?{lotNumber:old?.lotNumber??++lotNumber}:{}),product:p.id,lot:a.type==='sale'?row.lot:null,qty,price,cost,recommended:number(recommended??p.price,0)};
     });
     const affectedSales=[];
@@ -110,7 +113,7 @@ function apply(s,a){
         if(next.cost!==old.cost){
           for(const sale of s.moves.filter(m=>m.type==='sale')){
             for(const line of sale.lines.filter(l=>l.lot===old.id)){
-              check(Number.isSafeInteger(line.qty*next.cost),'El importe supera el límite permitido.');
+              check((line.qty*next.cost<=Number.MAX_SAFE_INTEGER),'El importe supera el límite permitido.');
               affectedSales.push({sale,line,cost:next.cost});
             }
           }
