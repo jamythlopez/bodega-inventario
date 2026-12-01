@@ -100,6 +100,9 @@ function apply(s,a){
         }
       }
       check((qty*Math.max(price,cost)<=Number.MAX_SAFE_INTEGER),'El importe supera el límite permitido.');
+      // Keep a catalog cost even for products imported with zero stock.
+      // Do not overwrite a previously assigned or manually edited base cost.
+      if(a.type==='entry'&&p.baseCost==null){p.baseCost=price;p.version=ids()}
       return {id:old?.id??ids(),...(a.type==='entry'?{lotNumber:old?.lotNumber??++lotNumber}:{}),product:p.id,lot:a.type==='sale'?row.lot:null,qty,price,cost,recommended:number(recommended??p.price,0)};
     });
     const affectedSales=[];
