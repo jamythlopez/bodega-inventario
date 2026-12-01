@@ -35,7 +35,7 @@ let rangeStart=initialDay.slice(0,7)+'-01',rangeEnd=initialDay;
 const pages={'Resumen':'grid','Inventario':'box','Ingresos':'entry','Ventas':'sale','Movimientos':'list','Informes':'chart'};
 const goods=()=>state.products.filter(p=>!p.hidden);
 const name=id=>state.products.find(p=>p.id===id)?.name||'Producto';
-function lots(excludeSale){const list=state.moves.filter(m=>m.type==='entry').flatMap(m=>m.lines.map((l,i)=>({...l,left:l.qty,ref:m.ref+' · '+(l.lotNumber??i+1)})));for(const p of state.products)list.push({id:'pending-'+p.id,product:p.id,left:0,cost:0,recommended:p.price,ref:'Sin lote de compra'});
+function lots(excludeSale){const list=state.moves.filter(m=>m.type==='entry').flatMap(m=>m.lines.map((l,i)=>({...l,left:l.qty,ref:m.ref+' · '+(l.lotNumber??i+1)})));for(const p of state.products)list.push({id:'pending-'+p.id,product:p.id,left:0,cost:p.baseCost??0,recommended:p.price,ref:'Sin lote de compra'});
 const map=new Map(list.map(l=>[l.id,l]));for(const m of state.moves.filter(m=>m.type==='sale'&&m.id!==excludeSale))for(const l of m.lines)map.get(l.lot).left-=l.qty;return list}
 const sum=(m,key)=>m.lines.reduce((n,l)=>n+l.qty*l[key],0);
 const btn=(label,act,cls='',id='')=>'<button type="button" class="'+cls+'" data-act="'+act+'" data-id="'+esc(id)+'">'+label+'</button>';
@@ -102,8 +102,8 @@ function catalog(query){
    const quantity=stock.reduce((n,l)=>n+l.left,0);
    const picture=p.photo?'<img loading="lazy" src="'+esc(p.photo)+'" alt="">':icon('box');
    return '<tr><td><div class="stock-name"><span class="stock-picture">'+picture+'</span><div>'+btn(esc(p.name),'productDetail','link',p.id)+
-   (stock.length>1?'<small>'+stock.length+' lotes disponibles</small>':'')+'</div></div></td><td><span class="stock-count'+(quantity?'':' no-stock')+'">'+quantity+'</span></td><td>'+range(stock.map(l=>l.cost))+'</td><td>'+
-   (stock.length?range(stock.map(l=>l.recommended??p.price)):money(p.price))+'</td><td>'+btn('Ver lotes','productDetail','link',p.id)+btn('Editar','editProduct','link',p.id)+'</td></tr>';
+   (stock.length>1?'<small>'+stock.length+' lotes disponibles</small>':'')+'</div></div></td><td><span class="stock-count'+(quantity?'':' no-stock')+'">'+quantity+'</span></td><td>'+(stock.length?range(stock.map(l=>l.cost)):p.baseCost!=null?money(p.baseCost):'—')+'</td><td>'+
+   (stock.length?range(stock.map(l=>l.recommended??p.price)):money(p.price))+'</td><td>'+btn('Editar costo','inventoryCost','link',p.id)+btn('Ver lotes','productDetail','link',p.id)+btn('Editar','editProduct','link',p.id)+'</td></tr>';
  }).join('');
  $('#catalog').innerHTML=products.length?'<section class="panel inventory-panel"><div class="tablewrap"><table><thead><tr><th>Producto</th><th>Cantidad disponible</th><th>Costo unitario</th><th>Precio recomendado</th><th>Acciones</th></tr></thead><tbody>'+body+'</tbody></table></div></section>':
  empty('box',query?'Sin coincidencias':'Tu catálogo está vacío',query?'Prueba con otro nombre.':'Crea tu primer producto para registrar un ingreso.');
@@ -170,7 +170,7 @@ function pickProduct(line,product){
  picker.querySelector('summary span').textContent=product.name;
  picker.querySelector('summary').setAttribute('aria-label','Producto: '+product.name);
  picker.open=false;
- if(changed)line.querySelector('.recommended').value=product.price;
+ if(changed){line.querySelector('.recommended').value=product.price;if(product.baseCost!=null&&!line.querySelector('.price').value)line.querySelector('.price').value=product.baseCost}
  $('#error').textContent='';totals();picker.querySelector('summary').focus();
 }
 function createFromLine(line){
@@ -224,7 +224,7 @@ function choose(el){
  const product=state.products.find(p=>p.id===el.querySelector('.pid').value);
  if(mode==='entry'){
    el.querySelector('.recommended').value=product?.price??'';
-   el.querySelector('.price').value='';
+   el.querySelector('.price').value=product?.baseCost??'';
    return;
  }
  el.querySelector('.lot').innerHTML=saleLots(lots(editedMove?.id),product,editedMove?.lines.map(l=>l.lot)).map(l=>
@@ -237,6 +237,7 @@ function saleLots(stock,p,include=[]){
 }
 function selectLot(el){
  const option=el.querySelector('.lot option:checked');
+ el.querySelector('.cost-estimate').value=option?.dataset.cost??0;
  el.querySelector('.manual-cost').hidden=!option?.value.startsWith('pending-');
  el.querySelector('.price').value=el.querySelector('.recommended').value=option?.dataset.recommended??'';
  el.querySelector('.update').checked=false;
@@ -259,7 +260,7 @@ function productDetail(id){
  (history.length?'<h3>Historial</h3>'+table(history):'')+
  '<div class="inventory-detail-actions">'+btn('Editar producto','editProduct','primary',id)+' '+btn('Eliminar producto','removeProduct','danger',id)+'</div>','');
 }
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||busy)return;const {act,id}=b.dataset;if(act==='editMove'){const m=state.moves.find(m=>m.id===id);if(m)move(m.type,m)}else if(act==='editProduct'){const p=goods().find(p=>p.id===id);if(p)product(p)}else if(act==='importSheet')openImport(id);else if(act==='inlineProduct')createFromLine(b.closest('.line'));else if(act==='pickProduct')pickProduct(b.closest('.line'),goods().find(p=>p.id===id));else if(act==='nav'){view=id;render()}else if(act==='product')product();else if(['entry','sale'].includes(act))move(act);else if(act==='add')addLine();else if(act==='drop'){if(rows().length>1){b.closest('.line').remove();totals()}else $('#error').textContent='El registro necesita al menos una línea.'}else if(act==='detail')detail(id);else if(act==='productDetail')productDetail(id);else if(act.startsWith('remove')){selected=id;open(act,act==='removeMove'?'Eliminar registro':'Eliminar producto',act==='removeMove'?'<p>Se revertirá el movimiento y se recalcularán las existencias y los totales.</p>':'<p>El producto se retirará del catálogo. Los movimientos anteriores conservarán su detalle.</p>','Confirmar eliminación')}});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||busy)return;const {act,id}=b.dataset;if(act==='inventoryCost')editInventoryCost(id);else if(act==='editMove'){const m=state.moves.find(m=>m.id===id);if(m)move(m.type,m)}else if(act==='editProduct'){const p=goods().find(p=>p.id===id);if(p)product(p)}else if(act==='importSheet')openImport(id);else if(act==='inlineProduct')createFromLine(b.closest('.line'));else if(act==='pickProduct')pickProduct(b.closest('.line'),goods().find(p=>p.id===id));else if(act==='nav'){view=id;render()}else if(act==='product')product();else if(['entry','sale'].includes(act))move(act);else if(act==='add')addLine();else if(act==='drop'){if(rows().length>1){b.closest('.line').remove();totals()}else $('#error').textContent='El registro necesita al menos una línea.'}else if(act==='detail')detail(id);else if(act==='productDetail')productDetail(id);else if(act.startsWith('remove')){selected=id;open(act,act==='removeMove'?'Eliminar registro':'Eliminar producto',act==='removeMove'?'<p>Se revertirá el movimiento y se recalcularán las existencias y los totales.</p>':'<p>El producto se retirará del catálogo. Los movimientos anteriores conservarán su detalle.</p>','Confirmar eliminación')}});
 document.addEventListener('input',e=>{if(e.target.id==='search')catalog(e.target.value);if(e.target.matches('.product-query')){filterPicker(e.target.closest('details'));return}if(e.target.closest('.line')){const el=e.target.closest('.line');
  if(e.target.matches('.pid'))choose(el);
  if(e.target.matches('.lot'))selectLot(el);
@@ -267,7 +268,7 @@ document.addEventListener('input',e=>{if(e.target.id==='search')catalog(e.target
  totals()}});
 document.addEventListener('change',e=>{if(e.target.id==='photo'){const input=e.target,file=input.files[0];photo='';$('#preview').hidden=true;photoJob=file?readPhoto(file).then(data=>{if(input.files[0]===file){photo=data;$('#preview').src=data;$('#preview').hidden=false;input.setCustomValidity('')}}).catch(()=>{input.setCustomValidity('Elige una imagen JPG, PNG o WebP.');input.reportValidity()}):null;if(!file)input.setCustomValidity('')}});
 $('#close').onclick=$('#cancel').onclick=()=>{if(!busy){if(pendingEntry)restoreEntry();else $('#modal').close()}};$('#modal').oncancel=e=>{if(busy||pendingEntry){e.preventDefault();if(!busy)restoreEntry()}};
-$('#form').onsubmit=async e=>{e.preventDefault();if(busy||!mode)return;if(mode==='import'){await saveImport();return;}
+$('#form').onsubmit=async e=>{e.preventDefault();if(busy||!mode)return;if(mode==='inventoryCost'){await saveInventoryCost();return}if(mode==='import'){await saveImport();return;}
  if(mode==='entry'){
    const missing=[...document.querySelectorAll('.line')].find(el=>!el.querySelector('.pid').value);
    if(missing){$('#error').textContent='Elige o crea el producto de esta línea.';missing.querySelector('details').open=true;return}
@@ -440,4 +441,16 @@ async function saveImport(){
    await write(a);
  }catch(e){$('#error').textContent=e.message}
  finally{busy=false;$('#save').disabled=false;if($('#xlsxFile'))$('#xlsxFile').disabled=false}
+}
+
+function editInventoryCost(id){
+ const choices=lots().filter(l=>l.product===id).sort((a,b)=>Number(a.id.startsWith('pending-'))-Number(b.id.startsWith('pending-')));
+ open('inventoryCost','Editar costo · '+name(id),'<label>Lote<select id="costLot">'+choices.map(l=>'<option value="'+l.id+'" data-product="'+id+'" data-cost="'+l.cost+'" data-sold="'+((l.qty??0)-l.left)+'">'+esc(l.id.startsWith('pending-')?'Costo base del producto':l.ref+' · '+l.left+' disponibles')+'</option>').join('')+'</select></label><label>Costo unitario (COP)<input id="newCost" type="number" min="0" step="1" required></label><p id="costEffect"></p>','Guardar costo');
+ function show(){const o=$('#costLot').selectedOptions[0];$('#newCost').value=o.dataset.cost;$('#costEffect').textContent=o.value.startsWith('pending-')?'Este costo se propone en nuevos ingresos y ventas sin lote.':'Unidades vendidas de este lote: '+o.dataset.sold+'. La corrección recalcula su ganancia.'}
+ $('#costLot').onchange=show;show();
+}
+async function saveInventoryCost(){
+ const o=$('#costLot').selectedOptions[0];busy=true;$('#save').disabled=true;
+ try{await write({type:'inventoryCost',id:o.dataset.product,lot:o.value,previous:Number(o.dataset.cost),cost:Number($('#newCost').value)})}
+ catch(e){$('#error').textContent=e.message}finally{busy=false;$('#save').disabled=false}
 }
