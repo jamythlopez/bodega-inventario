@@ -49,7 +49,7 @@ function render(){
  $('#crumb').textContent=view;
  $('nav').innerHTML=Object.entries(pages).map(([n,k])=>btn(icon(k)+n,'nav',n===view?'active':'',n)).join('');
  const all=[...state.moves].reverse(),sales=all.filter(m=>m.type==='sale'),stock=lots();
- const stats=[['box','','Valor del inventario',stock.reduce((n,l)=>n+l.left*l.cost,0),stock.reduce((n,l)=>roundQty(n+l.left),0)+' unidades disponibles'],['sale','gold','Ventas totales',sales.reduce((n,m)=>n+sum(m,'price'),0),sales.length+' ventas registradas'],['chart','green','Ganancia bruta',sales.reduce((n,m)=>n+sum(m,'price')-sum(m,'cost'),0),'Ventas menos costo vendido']];
+ const stats=[['box','','Valor del inventario',stock.reduce((n,l)=>n+Math.max(0,l.left)*l.cost,0),availableUnits(stock)+' unidades disponibles'],['sale','gold','Ventas totales',sales.reduce((n,m)=>n+sum(m,'price'),0),sales.length+' ventas registradas'],['chart','green','Ganancia bruta',sales.reduce((n,m)=>n+sum(m,'price')-sum(m,'cost'),0),'Ventas menos costo vendido']];
  if(view==='Resumen'){
  $('#content').innerHTML=$('#hero').innerHTML+'<div class="metrics">'+stats.map(([k,c,t,v,s])=>'<div class="metric"><div class="label">'+tile(k,c)+t+'</div><strong>'+money(v)+'</strong><small>'+s+'</small></div>').join('')+'</div><h2>Acciones rápidas</h2><div class="actions">'+[['entry','green','Ingresar inventario','Registrar una compra'],['sale','gold','Registrar venta','Elegir productos y lotes'],['product','','Crear producto','Agregar al catálogo']].map(([k,c,t,s])=>btn(tile(k==='product'?'box':k,c)+'<span><b>'+t+'</b><small>'+s+'</small></span>',k,'action')).join('')+'</div><section class="panel"><div class="panelHead"><h2>Últimos movimientos</h2>'+btn('Ver todos','nav','link','Movimientos')+'</div>'+table(all.slice(0,6))+'</section>';
  }else if(view==='Informes'){report();
@@ -85,12 +85,14 @@ function reportResults(){
  $('#reportBody').innerHTML=(sales.some(m=>m.lines.some(l=>l.lot==='pending-'+l.product))?'<p>Hay ventas sin lote de compra. Su ganancia usa el costo estimado registrado.</p>':'')+'<p>'+date(rangeStart+'T12:00:00Z')+' – '+date(rangeEnd+'T12:00:00Z')+' · '+sales.length+' ventas</p><div class="metrics">'+cards.map(([label,v])=>'<div class="metric"><div class="label">'+label+'</div><strong>'+money(v)+'</strong></div>').join('')+'</div><section class="panel"><div class="panelHead"><h2>Detalle por venta</h2></div>'+
  (sales.length?'<div class="tablewrap"><table><thead><tr><th>Venta</th><th>Fecha</th><th>Valor vendido</th><th>Costo</th><th>Ganancia</th></tr></thead><tbody>'+sales.map(m=>'<tr><td>'+btn(m.ref,'detail','link',m.id)+'</td><td>'+displayDate(m)+'</td><td>'+money(sum(m,'price'))+'</td><td>'+money(sum(m,'cost'))+'</td><td>'+money(sum(m,'price')-sum(m,'cost'))+'</td></tr>').join('')+'</tbody></table></div>':empty('chart','Sin ventas en este período','Selecciona otro rango para consultar las ganancias.'))+'</section>';
 }
+function availableUnits(lots){return lots.reduce((total,lot)=>roundQty(total+Math.max(0,lot.left)),0)}
+function lotBalanceLabel(lot){return lot.left<0?'0 disponibles · '+Math.abs(lot.left)+' vendidos sin stock':lot.left+' disponibles'}
 function catalog(query){
  const products=goods().filter(p=>normalizedName(p.name).includes(normalizedName(query)))
    .sort((a,b)=>a.name.localeCompare(b.name,'es'));
  const grouped=new Map();
  for(const lot of lots()){
-   if(lot.left===0)continue;
+   if(lot.left<=0)continue;
    if(!grouped.has(lot.product))grouped.set(lot.product,[]);
    grouped.get(lot.product).push(lot);
  }
@@ -101,7 +103,7 @@ function catalog(query){
  };
  const body=products.map(p=>{
    const stock=grouped.get(p.id)??[];
-   const quantity=stock.reduce((n,l)=>roundQty(n+l.left),0);
+   const quantity=availableUnits(stock);
    const picture=p.photo?'<img loading="lazy" src="'+esc(p.photo)+'" alt="">':icon('box');
    return '<tr><td><div class="stock-name"><span class="stock-picture">'+picture+'</span><div>'+btn(esc(p.name),'productDetail','link',p.id)+
    (stock.length>1?'<small>'+stock.length+' lotes disponibles</small>':'')+'</div></div></td><td><span class="stock-count'+(quantity?'':' no-stock')+'">'+quantity+'</span></td><td>'+(stock.length?range(stock.map(l=>l.cost)):p.baseCost!=null?money(p.baseCost):'—')+'</td><td>'+
@@ -248,7 +250,7 @@ function choose(el){
    return;
  }
  el.querySelector('.lot').innerHTML=saleLots(lots(editedMove?.id),product,editedMove?.lines.map(l=>l.lot)).map(l=>
-   '<option value="'+l.id+'" data-cost="'+l.cost+'" data-recommended="'+(l.recommended??product.price)+'">'+l.ref+' · Costo '+money(l.cost)+' · '+l.left+' disponibles</option>').join('');
+   '<option value="'+l.id+'" data-cost="'+l.cost+'" data-recommended="'+(l.recommended??product.price)+'">'+l.ref+' · Costo '+money(l.cost)+' · '+lotBalanceLabel(l)+'</option>').join('');
  selectLot(el);
 }
 function saleLots(stock,p,include=[]){
@@ -276,7 +278,7 @@ function productDetail(id){
  const p=goods().find(p=>p.id===id),ls=lots().filter(l=>l.product===id&&(l.id!=='pending-'+id||l.left!==0));
  const history=state.moves.filter(m=>m.lines.some(l=>l.product===id)).reverse();
  open('',p.name,'<p>Precio de venta sugerido <b>'+money(p.price)+'</b></p><h3>Lotes del producto</h3>'+
- (ls.map(l=>'<div class="detail">'+l.ref+' · Costo '+money(l.cost)+' · Recomendado '+money(l.recommended??p.price)+' · <b>'+l.left+' disponibles</b></div>').join('')||'<p>Sin ingresos registrados.</p>')+
+ (ls.map(l=>'<div class="detail">'+l.ref+' · Costo '+money(l.cost)+' · Recomendado '+money(l.recommended??p.price)+' · <b>'+lotBalanceLabel(l)+'</b></div>').join('')||'<p>Sin ingresos registrados.</p>')+
  (history.length?'<h3>Historial</h3>'+table(history):'')+
  '<div class="inventory-detail-actions">'+btn('Editar producto','editProduct','primary',id)+' '+btn('Eliminar producto','removeProduct','danger',id)+'</div>','');
 }
@@ -441,7 +443,7 @@ function showPreview(){
    if(sale){
      const chosen=r.options.find(l=>l.id===r.lot);
      const price=r.price??(chosen?(chosen.recommended??r.fallback):null);
-     values='<td><select aria-label="Lote para fila '+r.num+'" data-upload-row="'+i+'"><option value="">Elegir lote</option>'+r.options.map(l=>'<option value="'+l.id+'" '+(l.id===r.lot?'selected':'')+'>'+esc(l.ref)+(l.id.startsWith('pending-')?' (costo estimado)':'')+' · '+money(l.cost)+' · '+l.left+' uds.</option>').join('')+'</select></td><td>'+(price===null?'Por definir':money(price))+'</td>';
+     values='<td><select aria-label="Lote para fila '+r.num+'" data-upload-row="'+i+'"><option value="">Elegir lote</option>'+r.options.map(l=>'<option value="'+l.id+'" '+(l.id===r.lot?'selected':'')+'>'+esc(l.ref)+(l.id.startsWith('pending-')?' (costo estimado)':'')+' · '+money(l.cost)+' · '+lotBalanceLabel(l)+'</option>').join('')+'</select></td><td>'+(price===null?'Por definir':money(price))+'</td>';
    }else values='<td>'+money(r.price)+'</td><td>'+money(r.recommended)+'</td>';
    return '<tr><td>'+r.num+'</td><td>'+esc(r.name)+(!sale?'<small class="sheet-status">'+(r.product?'Existente':'Se creará')+'</small>':'')+'</td><td>'+r.qty+'</td>'+values+'</tr>';
  }).join('');
@@ -466,7 +468,7 @@ async function saveImport(){
 
 function editInventoryCost(id){
  const choices=lots().filter(l=>l.product===id).sort((a,b)=>Number(a.id.startsWith('pending-'))-Number(b.id.startsWith('pending-')));
- open('inventoryCost','Editar costo · '+name(id),'<label>Lote<select id="costLot">'+choices.map(l=>'<option value="'+l.id+'" data-product="'+id+'" data-cost="'+l.cost+'" data-sold="'+((l.qty??0)-l.left)+'">'+esc(l.id.startsWith('pending-')?'Costo base del producto':l.ref+' · '+l.left+' disponibles')+'</option>').join('')+'</select></label><label>Costo unitario (COP)<input id="newCost" type="number" min="0" step="1" required></label><p id="costEffect"></p>','Guardar costo');
+ open('inventoryCost','Editar costo · '+name(id),'<label>Lote<select id="costLot">'+choices.map(l=>'<option value="'+l.id+'" data-product="'+id+'" data-cost="'+l.cost+'" data-sold="'+((l.qty??0)-l.left)+'">'+esc(l.id.startsWith('pending-')?'Costo base del producto':l.ref+' · '+lotBalanceLabel(l))+'</option>').join('')+'</select></label><label>Costo unitario (COP)<input id="newCost" type="number" min="0" step="1" required></label><p id="costEffect"></p>','Guardar costo');
  function show(){const o=$('#costLot').selectedOptions[0];$('#newCost').value=o.dataset.cost;$('#costEffect').textContent=o.value.startsWith('pending-')?'Este costo se propone en nuevos ingresos y ventas sin lote.':'Unidades vendidas de este lote: '+o.dataset.sold+'. La corrección recalcula su ganancia.'}
  $('#costLot').onchange=show;show();
 }
