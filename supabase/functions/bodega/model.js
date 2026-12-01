@@ -1,7 +1,7 @@
 function check(value,msg){if(!value)throw new Error(msg)}
 function number(value,min){check(Number.isSafeInteger(value)&&value>=min&&value<=99999999999,'Revisa las cantidades y los valores en pesos.');return value}
 function balance(s,excludeSale){
-  const lots=new Map(s.products.map(p=>['pending-'+p.id,{id:'pending-'+p.id,product:p.id,left:0,qty:0,cost:0,recommended:p.price}]));
+  const lots=new Map(s.products.map(p=>['pending-'+p.id,{id:'pending-'+p.id,product:p.id,left:0,qty:0,cost:p.baseCost??0,recommended:p.price}]));
   for(const m of s.moves.filter(m=>m.type==='entry'))for(const l of m.lines)lots.set(l.id,{...l,left:l.qty,ref:m.ref,date:m.date});
   for(const m of s.moves.filter(m=>m.type==='sale'&&m.id!==excludeSale))for(const l of m.lines)lots.get(l.lot).left-=l.qty;
   return lots;
@@ -11,6 +11,23 @@ function apply(s,a){
   const edited=a.moveId?s.moves.find(m=>m.id===a.moveId&&m.type===a.type):null;
   if(a.moveId)check(edited&&(edited.version??null)===a.version,'El movimiento cambió. Vuelve a abrirlo antes de editar.');
   const lots=balance(s,edited?.id);
+  if(a.type==='inventoryCost'){
+    const p=s.products.find(x=>x.id===a.id&&!x.hidden);
+    const lot=lots.get(a.lot);
+    check(p&&lot&&lot.product===p.id&&lot.cost===a.previous,'El costo cambió. Abre de nuevo el inventario.');
+    const cost=number(a.cost,0);
+    if(a.lot==='pending-'+p.id){p.baseCost=cost;p.version=ids();return}
+    const entry=s.moves.find(m=>m.type==='entry'&&m.lines.some(l=>l.id===a.lot));
+    const line=entry.lines.find(l=>l.id===a.lot);
+    check(Number.isSafeInteger(line.qty*cost),'Importe demasiado alto.');
+    for(const sale of s.moves.filter(m=>m.type==='sale')){
+      for(const sold of sale.lines.filter(l=>l.lot===line.id)){
+        check(Number.isSafeInteger(sold.qty*cost),'Importe demasiado alto.');
+        sold.cost=cost;sale.version=ids();
+      }
+    }
+    line.cost=line.price=cost;entry.version=ids();return;
+  }
   if(a.type==='product'||a.type==='editProduct'){
     const existing=a.type==='editProduct'?s.products.find(p=>p.id===a.id&&!p.hidden):null;
     if(a.type==='editProduct')check(existing&&(existing.version??null)===a.version,'El producto cambió. Vuelve a abrirlo antes de editar.');
