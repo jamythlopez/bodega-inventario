@@ -200,11 +200,29 @@ function addLine(original){
  const el=document.createElement('div');
  el.className='line';
  const amount=(label,cls)=>'<label>'+label+' (COP)<input class="'+cls+'" type="number" min="0" step="1" required></label>';
- el.innerHTML=(sale?'<label>Producto<select class="pid">'+products.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select></label>':entryPicker())+
+ el.innerHTML=(sale?'<label>Buscar producto<input type="search" class="sale-query" autocomplete="off" placeholder="Escribe parte del nombre"></label><div class="sale-results picker-results" hidden></div><label>Producto<select class="pid">'+products.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select></label>':entryPicker())+
    (sale?'<label>Lote y costo de compra<select class="lot"></select></label><label class="manual-cost" hidden>Costo unitario estimado (COP)<input class="cost-estimate" type="number" min="0" step="1" value="0"></label>':'')+
    '<div class="line-prices"><label>Cantidad<input class="qty" type="number" min="'+(sale?'0.000001':'0')+'" step="0.000001" value="1" required></label>'+
    (sale?amount('Precio recomendado','recommended')+amount('Precio de venta','price'):amount('Costo unitario','price')+amount('Precio recomendado','recommended'))+'</div>'+
    (sale?'<label class="update-recommendation"><input type="checkbox" class="update"> Guardar el recomendado para futuras ventas de este lote</label>':'')+btn('Quitar línea','drop','link');
+ if(sale){
+   const query=el.querySelector('.sale-query'),results=el.querySelector('.sale-results'),select=el.querySelector('.pid');
+   query.oninput=()=>{
+     const term=normalizedName(query.value);
+     const matches=products.filter(p=>normalizedName(p.name).includes(term));
+     results.hidden=!term;
+     results.innerHTML=matches.map(p=>'<button type="button" class="pick-option" value="'+esc(p.id)+'">'+esc(p.name)+'</button>').join('')||'<small>Sin coincidencias</small>';
+     query.setCustomValidity(term?'Selecciona un producto de los resultados.':'');
+   };
+   function clear(){query.value='';query.setCustomValidity('');results.hidden=true}
+   results.onclick=e=>{
+     const b=e.target.closest('button');if(!b)return;
+     if(select.value!==b.value){select.value=b.value;choose(el);totals()}
+     clear();el.querySelector('.qty').focus();
+   };
+   query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();results.querySelector('button')?.click()}if(e.key==='Escape'&&query.value){e.preventDefault();clear()}};
+   select.addEventListener('change',clear);
+ }
  $('#lines').append(el);
  if(original){
    el.dataset.lineId=original.id;
